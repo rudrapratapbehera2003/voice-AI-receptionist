@@ -1,23 +1,33 @@
-# Initial architecture
+# Architecture and request flow
 
-## Target request path
-1. Streamlit accepts text or audio and calls an application service.
-2. Authentication resolves a server-side user and tenant context.
-3. The receptionist service selects an allowed workflow.
-4. Retrieval returns evidence only from the authorized tenant.
-5. Dialogue combines the request, bounded history, and retrieved evidence.
-6. Conversation data is persisted in PostgreSQL.
-7. Optional voice adapters transcribe input and synthesize output.
+## Implemented MVP
 
-## Package boundaries
-- core: validated settings, logging, and health information.
-- ui: Streamlit presentation only.
-- services: use-case orchestration (next milestones).
-- repositories: persistence boundaries (next milestones).
-- providers: replaceable LLM, embedding, transcription, and TTS integrations (next milestones).
+- **UI:** Streamlit.
+- **Identity:** workspace registration and sign-in; password hashes use PBKDF2-HMAC-SHA256.
+- **Relational persistence:** SQLAlchemy models for tenants, users, documents, chunks, conversations, messages, and appointment requests. SQLite is the local default; PostgreSQL is supported through `APP_DATABASE_URL`.
+- **Ingestion:** text extraction, overlapping chunking, and tenant-tagged relational persistence.
+- **Retrieval:** keyword overlap, with tenant constraints on both chunk and parent document.
+- **Generation:** Ollama `/api/chat`; if unavailable, return source chunks or a no-evidence response.
+- **Voice:** optional faster-whisper CPU transcription and gTTS synthesis.
+
+## Chat flow
+
+1. Streamlit reads the authenticated user ID from its session state.
+2. The user record is loaded from the database; its tenant ID becomes the workspace context.
+3. Conversation access is checked against both tenant ID and user ID.
+4. The user message is persisted.
+5. Retrieval selects only chunks/documents belonging to that tenant.
+6. Retrieved text is passed to Ollama as untrusted reference context.
+7. The assistant response is persisted and displayed.
 
 ## Tenant isolation
-Tenant identity is established only after authentication, never from a user-supplied tenant field. Every relational and vector query must be scoped server-side. Prompt instructions are not access control. Add cross-tenant negative tests before considering retrieval complete.
 
-## Resource strategy
-Start text-only with one small local model; do not run separate router and dialogue models concurrently on an 8 GB machine. Use persistent Chroma storage when vector indexing is introduced. Conversation history remains in the relational store, not automatically in the vector index. Redis, tracing, evaluation, and speech dependencies are deferred until measured need.
+Never accept a tenant ID from a browser form or model output. Resolve it from the signed-in user record. Every tenant-owned query must include tenant scope. Conversation access must also check the owning user. Keep negative cross-tenant tests. UI visibility alone is not authorization.
+
+## Current retrieval limitation
+
+The MVP uses keyword overlap, not dense vector similarity. This avoids installing a large embedding stack on a modest Windows laptop and keeps the first release runnable without another model. The retrieval module is isolated so persistent ChromaDB and an embedding provider can replace or augment it later.
+
+## Production hardening required
+
+Use Alembic migrations instead of `create_all`; add email verification, password reset, login throttling, hardened session/CSRF controls, audit logs, malware scanning, backups, observability, rate limits, and security testing. Configure HTTPS and managed PostgreSQL. Review data retention and third-party voice processing before using real customer data.
