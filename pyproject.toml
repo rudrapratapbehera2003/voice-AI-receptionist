@@ -3,12 +3,12 @@ requires = ["setuptools>=68", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "voice-ai-receptionist"
-version = "0.2.0"
-description = "Multi-user voice-enabled AI receptionist with tenant-scoped knowledge retrieval"
+name = "nimis-medical-voice-receptionist"
+version = "0.3.0"
+description = "PostgreSQL-backed Nimis Medical Voice Receptionist"
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = ["streamlit>=1.41,<2.0", "pydantic-settings>=2.7,<3.0", "SQLAlchemy>=2.0,<3.0", "psycopg[binary]>=3.2,<4.0", "pypdf>=5.0,<6.0", "python-docx>=1.1,<2.0"]
+dependencies = ["streamlit>=1.41,<2.0", "pydantic-settings>=2.7,<3.0", "python-dotenv>=1.0,<2.0", "SQLAlchemy>=2.0,<3.0", "psycopg[binary]>=3.2,<4.0", "pypdf>=5.0,<6.0", "python-docx>=1.1,<2.0"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8.3,<9.0"]

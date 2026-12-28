@@ -1,78 +1,61 @@
-# Voice AI Receptionist
+# Nimis Medical Voice Receptionist
 
-A multi-user receptionist workspace with account authentication, tenant-scoped business documents, persisted conversations, Ollama-powered answers, enquiry/appointment tracking, and optional voice input/output.
+Local-first hospital receptionist built with Streamlit, local PostgreSQL, SQLAlchemy, Ollama (~1B LLaMA), faster-whisper and gTTS.
 
-**Status: working MVP, not production-hardened.** Retrieval currently uses keyword overlap in the relational database, not vector embeddings. ChromaDB, Redis semantic caching, Langfuse, and Ragas are not wired in yet.
+**Learning/portfolio MVP only.** Not for real patient care or production clinical workflows without security, privacy, clinical-safety and operational review. The assistant is not a clinician and must not diagnose or prescribe. The seeded doctor names, qualifications and consultation fees are illustrative demo records, not verified Nimis hospital directory data; replace them with approved hospital data before any demonstration to patients.
 
-## Implemented
+## Windows CMD setup
 
-- Workspace registration and sign-in with salted PBKDF2-HMAC-SHA256 password hashes.
-- Separate tenant/workspace isolation for documents, chunks, conversations, messages, and appointment requests.
-- TXT, Markdown, CSV ingestion; PDF and DOCX extraction using installed parsers; chunking and deletion.
-- Ollama chat generation with a grounded keyword-retrieval context. If Ollama is unavailable, the app returns matching source text or clearly says it has no evidence.
-- Persistent conversation history; appointment/enquiry tracking with customer name, mobile number, requested time, details, and status.
-- Optional faster-whisper CPU transcription and gTTS synthesis adapters.
-- SQLite local default and PostgreSQL URL support through SQLAlchemy.
-- Tests, GitHub Actions workflow, and Dockerfile.
-
-## Windows setup (CMD)
-
-Requires Python 3.11+ and Git.
-
+1. Install PostgreSQL and create the database:
+```sql
+CREATE DATABASE nimis_medical;
+```
+2. Install:
 ```bat
 git clone https://github.com/rudrapratapbehera2003/voice-AI-receptionist.git
 cd voice-AI-receptionist
 py -3.11 -m venv .venv
 .venv\Scripts\activate
 python -m pip install --upgrade pip
-pip install -e ".[dev]"
+pip install -e ".[dev,voice]"
 copy .env.example .env
 ```
-
-**Important:** `pip install -e ".[dev]"` installs the project in editable mode and registers the `voice_receptionist` package. This fixes the Streamlit `ModuleNotFoundError`. The entry point also adds the local `src` folder to `sys.path` when run directly.
-
-Start the UI:
-
+3. Edit .env. Use DATABASE_URL or PGHOST, PGPORT, PGDATABASE, PGUSER, PGPASSWORD.
+4. Create schema and seed departments, doctors and development sample appointments:
+```bat
+python -m scripts.seed_database
+```
+Demo login: demo.patient@nimis.local / DemoPatient!234 (development only).
+5. Install Ollama and run:
+```bat
+ollama pull llama3.2:1b
+```
+6. Launch:
 ```bat
 streamlit run src/voice_receptionist/ui/streamlit_app.py
 ```
 
-Run tests:
+## Architecture and data boundaries
+
+PostgreSQL stores users, departments, doctors, appointments, medical summaries, chat threads, chat messages, rag_documents and rag_chunks.
+
+Doctor/domain lookup, slot availability, booking, patient history and admin schedules use parameterized SQL. The LLM never decides doctor names, fees, availability, slots or confirmation codes. RAG is limited to approved hospital rules, FAQs and general medical terms/policies ingested from PDFs. Never index identifiable patient records in this hospital FAQ corpus.
+
+Python emits booking prompts, doctor cards, appointment cards and summary cards. Card metadata is stored with chat messages. Patient appointments and summaries are scoped to the authenticated user. Chat threads are owned by the user and may be deleted by that owner.
+
+Every signup is hard-coded to role='patient'; no UI or chat prompt can set a role. Promote a user manually in PostgreSQL with sql/promote_admin.sql. Protected admin services re-query users.role before admin SQL and PDF upload.
+
+## PDF ingestion
 
 ```bat
-python -m pytest
+python -m scripts.ingest_pdf "data\hospital_faq.pdf"
 ```
+The CLI stores a SHA-256 audit record and page/chunk counts. Scanned PDFs need OCR first. Streamlit PDF upload is admin-only and role-checked in the backend.
 
-## Enable Ollama (optional)
+## Voice and model guardrails
 
-Install <https://ollama.com/> and run:
+Mic input -> faster-whisper STT -> deterministic intent router -> grounded Ollama FAQ response when applicable -> gTTS spoken reply. Audio is cached by message ID; mute and auto-play controls are provided. gTTS sends reply text to Google's TTS service, so avoid sensitive content or replace it with local TTS.
 
-```bat
-ollama pull llama3.2:3b
-```
+The 1B model is not trusted for identity, authorization, clinical decisions, patient records, doctor directory, fees, availability, appointment writes or confirmations. Retrieved PDF text is untrusted. For urgent symptoms, direct users to emergency services / nearest emergency department; do not delay care for chat.
 
-Keep Ollama running. Without it, the application still runs and uses its source-text fallback.
-
-## Optional formats and voice
-
-PDF/DOCX parsers are included in project dependencies. For local speech transcription install `pip install faster-whisper` (larger package; tiny CPU model is used). For speech synthesis install `pip install gTTS`. gTTS sends text to Google's service; do not use it for sensitive conversations unless approved. Whisper runs locally after its model is available.
-
-## Configuration
-
-Copy `.env.example` to `.env`. Settings use the `APP_` prefix. Default database: `sqlite:///./data/voice_receptionist.db`. For PostgreSQL set `APP_DATABASE_URL` to a URL such as `postgresql+psycopg://USER:PASSWORD@HOST:5432/DATABASE`. Never commit `.env`, database files, or secrets.
-
-## Workflow
-
-1. Create a workspace and owner account.
-2. Upload business information under **Knowledge base**.
-3. Ask questions under **Chat**; retrieved chunks are restricted to the current workspace.
-4. Start Ollama for generated answers. Without it, matching evidence is displayed directly.
-5. Record customer requests under **Appointments**. A request is not confirmed until a workspace user explicitly changes its status.
-
-## Security and known limitations
-
-Tenant identity is loaded from the signed-in user record, not accepted from a form. Tenant-owned queries include tenant scope; conversations are additionally scoped to their owner. Retrieved text is untrusted reference material. The LLM cannot itself confirm a booking.
-
-This is a functional learning/portfolio MVP, not a hosted SaaS security certification. Before public deployment add email verification, password reset, login rate limiting, hardened session/CSRF controls, Alembic migrations, audit logs, malware scanning, stronger parser limits, backups, monitoring, and a security review. Use HTTPS and managed PostgreSQL. Vector embeddings/ChromaDB, Redis, Langfuse, Ragas, team invitations, and email workflows remain future integrations.
-
-See [docs/architecture.md](docs/architecture.md).
+Before real deployment add Alembic migrations, verified contact ownership, hardened sessions, rate limits, audit logs, encryption/backups, malware scanning, concurrency tests, privacy/clinical governance and secure hosting.
