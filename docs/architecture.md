@@ -1,21 +1,29 @@
-# Nimis architecture
+# Receptionist architecture
 
-1. Streamlit authenticates a patient and retains only the user ID in session state.
-2. Every rerun reloads user/role from PostgreSQL. Protected admin service calls re-query role again.
-3. Deterministic Python intent routing handles doctor directory, patient self-service, booking prompts, admin schedule and FAQ.
-4. Doctor, slot, appointment and summary data use parameterized SQL.
-5. Approved hospital PDFs are chunked into rag_chunks; keyword retrieval supplies bounded evidence to Ollama.
-6. Assistant text and card metadata are persisted in chat_messages.
-7. Optional faster-whisper handles microphone transcription. gTTS speaks replies unless muted; generated audio is cached by message ID.
+The active request path is implemented under `src/voice_receptionist/modules`. A browser obtains a short-lived HMAC ticket from the authenticated Streamlit session and opens `/ws/receptionist`. The API re-reads the current patient role from PostgreSQL before accepting the connection.
 
-## Authorization invariants
-- Signup always writes role='patient'; role is never accepted from a form or model.
-- Admin SQL and PDF upload call is_admin(db,user_id) and read the current PostgreSQL role.
-- Patient appointment queries scope by authenticated user_id; summaries by patient_id.
-- Chat read/delete verifies thread ownership.
+1. Text or chunked microphone audio arrives through the WebSocket.
+2. Audio is passed to the transcription adapter; raw text is PII-redacted before model invocation.
+3. Ollama receives only a system policy, redacted user text and JSON tool schemas. Tool names/arguments are validated by Pydantic.
+4. Tool orchestration calls the receptionist appointment service or hybrid RAG. Domain records and PKs stay in SQL/repository code.
+5. The token vault creates session-scoped `doctor_ref_*`, `slot_ref_*`, and `appt_ref_*` handles. Only authorized display fields are emitted to UI cards.
+6. Booking requires a UI form submission with explicit confirmation. A repository transaction checks conflicts; PostgreSQL exclusion constraints independently reject doctor and patient overlaps.
+7. Every assistant text result is synthesized to audio. Fillers are thresholded and cancelled on completion.
+8. Session end purges the vault and form memory. No chat messages or audio are stored in PostgreSQL.
 
-## LLM boundary
-LLM is only used for short FAQ language grounded in approved hospital documents. It cannot create cards, write appointments, invent doctors/fees/slots/confirmations, or retrieve patient history. PDF content is untrusted reference data. Never index patient records in the FAQ corpus.
+## Modules
 
-## Local footprint
-Ollama llama3.2:1b, 2048 context, temperature 0.1 and output limit 220 tokens. Whisper tiny uses CPU/int8. gTTS is remote; use local TTS for strict data locality.
+- `live_voice`: WebSocket frame/session transport.
+- `pii_redaction`: regex scrubbing plus injectable local NER.
+- `hybrid_rag`: PDF parsing/chunking/embedding, pgvector dense retrieval, BM25, RRF, optional reranker and citations.
+- `tool_orchestration`: Ollama function calling and strict Pydantic validation.
+- `appointment`: patient directory, slot and booking services.
+- `token_vault`: session-only references for raw rows/PII.
+- `form_memory`: session-only form values and vault references.
+- `circuit_breaker`: CLOSED/OPEN/HALF_OPEN with timeout/retry/fallback.
+- `filler`: cancellable threshold filler task per turn.
+- `card_emitter`: trusted backend result to `ui.card`.
+- `transcription`: explicit named stream / multipart tuple.
+- `session_cleanup`: purges session memory.
+
+No doctor-side portal is part of this architecture.

@@ -1,0 +1,1 @@
+"""Parameterized domain repositories."""

@@ -1,0 +1,1 @@
+"""Capability-isolated receptionist modules."""

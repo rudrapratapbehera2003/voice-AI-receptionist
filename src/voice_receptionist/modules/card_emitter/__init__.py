@@ -1,0 +1,1 @@
+"""card emitter capability module."""

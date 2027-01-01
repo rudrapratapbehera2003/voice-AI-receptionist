@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Nimis Receptionist</title><style>
+body{font:16px system-ui;max-width:850px;margin:30px auto;padding:0 16px;color:#17202a}
+#feed{height:48vh;overflow:auto;border:1px solid #ddd;border-radius:12px;padding:14px}
+.msg{margin:10px 0;padding:10px 12px;border-radius:10px;background:#f2f4f7}.user{background:#e8f3ff}
+button,input{font:inherit;padding:9px;margin:4px}button{cursor:pointer;border:1px solid #bbb;border-radius:8px}
+.card{border:1px solid #aab;border-radius:12px;padding:12px;margin:12px 0}.row{display:flex;gap:8px;flex-wrap:wrap}
+</style></head><body>
+<h1>Nimis Medical Receptionist</h1><p>Ask about hospital services, find a doctor, or book an appointment. Speak naturally or type.</p>
+<div id="status">Connecting…</div><div id="feed" aria-live="polite"></div>
+<div class="row"><input id="message" placeholder="Message Nimis" style="flex:1"><button id="send">Send</button><button id="mic">Start microphone</button><button id="end">End chat</button></div>
+<script>
+const ticket=new URLSearchParams(location.search).get("ticket");const wsProto=location.protocol==="https:"?"wss":"ws";
+const ws=new WebSocket(wsProto+"://"+location.host+"/ws/receptionist?ticket="+encodeURIComponent(ticket));
+const feed=document.getElementById("feed"),status=document.getElementById("status");let recorder=null,stream=null,chunks=[],pendingBooking={};
+function add(text,who="assistant"){const p=document.createElement("div");p.className="msg "+who;p.textContent=text;feed.appendChild(p);feed.scrollTop=feed.scrollHeight}
+function send(frame){if(ws.readyState===1)ws.send(JSON.stringify(frame))}
+ws.onopen=()=>status.textContent="Connected to Nimis";
+ws.onclose=()=>status.textContent="Session closed";
+ws.onerror=()=>status.textContent="Connection error";
+ws.onmessage=e=>{const m=JSON.parse(e.data),d=m.data||{};
+ if(m.event==="assistant.text")add(d.text);
+ if(m.event==="user.transcript")add(d.text,"user");
+ if(m.event==="assistant.filler")add(d.text);
+ if(m.event==="assistant.error")add(d.message);
+ if(m.event==="ui.card")renderCard(d);
+ if(m.event==="assistant.audio"){const a=new Audio("data:audio/mp3;base64,"+d.audio_b64);a.play().catch(()=>add("Audio playback was blocked by the browser. Use the play control or check browser permissions."))}
+};
+document.getElementById("send").onclick=()=>{const el=document.getElementById("message");if(el.value.trim()){add(el.value,"user");send({type:"text",text:el.value});el.value=""}};
+document.getElementById("message").onkeydown=e=>{if(e.key==="Enter")document.getElementById("send").click()};
+document.getElementById("end").onclick=()=>{send({type:"chat.end"});ws.close()};
+function renderCard(card){const box=document.createElement("section");box.className="card";const h=document.createElement("h3");h.textContent=card.title||card.card_type;box.appendChild(h);
+ const f=card.fields||{};
+ if(card.card_type==="doctor_list"&&Array.isArray(f.items)){f.items.forEach(d=>{const p=document.createElement("p");p.textContent=[d.full_name||d.name,d.department,d.specialization,d.qualification,d.consultation_fee,d.description].filter(Boolean).join(" · ");box.appendChild(p);if(d.doctor_ref){const b=document.createElement("button");b.textContent="Book with this doctor";b.onclick=()=>bookingForm(d.doctor_ref);box.appendChild(b)}})}
+ else if(card.card_type==="booking_form"){bookingFields(box,{...(f.values||{}),doctors:f.doctors||[]})}
+ else if(card.card_type==="slot_list"&&Array.isArray(f.items)){f.items.forEach(slot=>{const b=document.createElement("button");b.textContent=slot.slot_time+" · "+slot.doctor;b.onclick=()=>send({type:"form.submit",payload:{patient_name:pendingBooking.patient_name,patient_phone:pendingBooking.patient_phone,slot_ref:slot.slot_ref,confirmed:false}});box.appendChild(b)})}
+ else if(card.card_type==="appointments"&&Array.isArray(f.items)){f.items.forEach(a=>{const p=document.createElement("p");p.textContent=[a.visit_date,a.slot_time,a.doctor,a.department,a.status,a.confirmation_code].filter(Boolean).join(" · ");box.appendChild(p)})}
+ else if(card.card_type==="booking_confirmation"){const p=document.createElement("p");p.textContent=Object.entries(f).filter(([k])=>k!=="appointment_ref").map(([k,v])=>k+": "+v).join(" · ");box.appendChild(p)}
+ else if(card.card_type==="booking_conflict"){const p=document.createElement("p");p.textContent=f.message||"This time overlaps another appointment. Choose another available time.";box.appendChild(p)}
+ else {const pre=document.createElement("pre");pre.textContent=JSON.stringify(f,null,2);box.appendChild(pre)}
+ feed.appendChild(box);feed.scrollTop=feed.scrollHeight}
+function bookingForm(doctorRef){const box=document.createElement("section");box.className="card";bookingFields(box,{doctor_ref:doctorRef});feed.appendChild(box)}
+function bookingFields(box,initial){const h=document.createElement("h3");h.textContent="Appointment details";box.appendChild(h);
+ const make=(key,label,type)=>{const l=document.createElement("label");l.textContent=label+" ";const i=document.createElement("input");i.type=type;i.value=initial[key]||"";l.appendChild(i);box.appendChild(l);return i};
+ const name=make("patient_name","Patient name","text"),phone=make("patient_phone","Mobile number","tel");
+ if(initial.slot_ref){const p=document.createElement("p");p.textContent="Selected slot: "+initial.slot_time+" · "+initial.visit_date;box.appendChild(p);
+  const confirm=document.createElement("button");confirm.textContent="Confirm appointment";confirm.onclick=()=>send({type:"form.submit",payload:{patient_name:name.value,patient_phone:phone.value,slot_ref:initial.slot_ref,confirmed:true}});box.appendChild(confirm);return}
+ let ref=initial.doctor_ref||"";
+ if(Array.isArray(initial.doctors)&&initial.doctors.length){const label=document.createElement("label");label.textContent="Doctor ";const select=document.createElement("select");
+ initial.doctors.forEach(d=>{const option=document.createElement("option");option.value=d.doctor_ref;option.textContent=d.full_name+" · "+d.department;select.appendChild(option)});
+ if(ref)select.value=ref;ref=select.value;select.onchange=()=>{ref=select.value};label.appendChild(select);box.appendChild(label)}
+ const day=make("visit_date","Preferred date","date");
+ const find=document.createElement("button");find.textContent="Find available times";find.onclick=()=>{pendingBooking={patient_name:name.value,patient_phone:phone.value};send({type:"form.slots",payload:{doctor_ref:ref,visit_date:day.value}})};box.appendChild(find)}
+document.getElementById("mic").onclick=async()=>{const b=document.getElementById("mic");if(recorder&&recorder.state==="recording"){recorder.stop();b.textContent="Start microphone";return}
+ try{stream=await navigator.mediaDevices.getUserMedia({audio:true});recorder=new MediaRecorder(stream);chunks=[];send({type:"audio.start"});
+ recorder.ondataavailable=async e=>{if(e.data.size){const buf=await e.data.arrayBuffer();const bytes=new Uint8Array(buf);let binary="";bytes.forEach(x=>binary+=String.fromCharCode(x));send({type:"audio.chunk",audio_b64:btoa(binary)})}};
+ recorder.onstop=()=>{send({type:"audio.end"});stream.getTracks().forEach(t=>t.stop())};recorder.start(250);b.textContent="Stop microphone";
+ }catch(err){add("Microphone permission failed: "+err.message)}};
+</script></body></html>
