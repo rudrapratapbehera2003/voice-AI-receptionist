@@ -12,6 +12,7 @@ from voice_receptionist.modules.form_memory.service import FormMemory
 from voice_receptionist.modules.session_cleanup.service import SessionCleanup
 from voice_receptionist.modules.appointment.service import AppointmentService
 from voice_receptionist.modules.tool_orchestration.service import ToolOrchestrator
+from voice_receptionist.modules.pii_redaction.service import PIIRedactor,LocalSpacyNER
 from voice_receptionist.modules.hybrid_rag.service import HybridRAG
 from voice_receptionist.modules.hybrid_rag.pgvector_repository import PgVectorRepository
 from voice_receptionist.modules.circuit_breaker.service import CircuitBreaker
@@ -38,7 +39,7 @@ def create_app():
  tts_breaker=CircuitBreaker("gtts",threshold=3,timeout=20)
  def orchestrator_factory(principal):
   return ToolOrchestrator(open_session,call_tools,appointments,rag,vault,forms,
-   llm_breaker=llm_breaker,tool_breaker=db_breaker,vector_breaker=vector_breaker)
+   llm_breaker=llm_breaker,tool_breaker=db_breaker,vector_breaker=vector_breaker,redactor=PIIRedactor(LocalSpacyNER()))
  async def authenticate(ws:WebSocket):
   principal=verify_ws_ticket(ws.query_params.get("ticket",""))
   if not principal or principal.role!="patient":return None

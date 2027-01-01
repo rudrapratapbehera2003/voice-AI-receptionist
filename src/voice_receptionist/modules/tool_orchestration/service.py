@@ -22,6 +22,7 @@ TOOLS=[
  {"type":"function","function":{"name":"find_doctors","description":"Find doctors by specialty or department.","parameters":{"type":"object","properties":{"specialty":{"type":["string","null"]}},"required":["specialty"],"additionalProperties":False}}},
  {"type":"function","function":{"name":"list_departments","description":"List hospital departments.","parameters":{"type":"object","properties":{},"additionalProperties":False}}},
  {"type":"function","function":{"name":"list_my_appointments","description":"List appointments for the authenticated patient only.","parameters":{"type":"object","properties":{},"additionalProperties":False}}},
+ {"type":"function","function":{"name":"list_my_medical_summaries","description":"Show medical visit summaries belonging to the authenticated patient.","parameters":{"type":"object","properties":{},"additionalProperties":False}}},
  {"type":"function","function":{"name":"book_appointment","description":"Open the guided booking form. Never execute the booking; the patient must submit and explicitly confirm the UI form.","parameters":{"type":"object","properties":{},"additionalProperties":False}}},
  {"type":"function","function":{"name":"hospital_faq","description":"Search approved hospital FAQ and policy documents.","parameters":{"type":"object","properties":{"question":{"type":"string"}},"required":["question"],"additionalProperties":False}}}
 ]
@@ -82,7 +83,18 @@ class ToolOrchestrator:
     return {"text":"These are the listed hospital departments.","card":self.cards.emit("doctor_list","Departments",{"items":rows})}
    if call.name=="list_my_appointments":
     EmptyArgs.model_validate(call.arguments);rows=await self._db(self._patient_appointments,session_id,user_id)
-    return {"text":"Here are your appointments.","card":self.cards.emit("appointments","Your appointments",{"items":rows})}
+    groups={"Past":[],"Today":[],"Upcoming":[]}
+    from datetime import date
+    for item in rows:
+     day=date.fromisoformat(item["visit_date"])
+     groups["Past" if day<date.today() else "Today" if day==date.today() else "Upcoming"].append(item)
+    return {"text":"Here are your appointments grouped by visit date.","card":self.cards.emit("appointments","Your appointments",{"groups":groups})}
+   if call.name=="list_my_medical_summaries":
+    EmptyArgs.model_validate(call.arguments)
+    def summaries():
+     with self.db_factory() as db:return self.appointments.patient_summaries(db,session_id,user_id)
+    rows=await self._db(summaries)
+    return {"text":"Here are the visit summaries linked to your patient account.","card":self.cards.emit("medical_summaries","Your medical summaries",{"items":rows})}
    if call.name=="hospital_faq":
     args=FAQArgs.model_validate(call.arguments)
     if not self.rag:return {"text":"Approved hospital documents are unavailable.","card":None}

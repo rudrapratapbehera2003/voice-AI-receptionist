@@ -9,7 +9,7 @@ class AppointmentService:
  def find_doctors(self,db,session_id,query=None):
   rows=db.execute(text("""SELECT d.id,d.full_name,d.qualification,d.specialization,d.consultation_fee,dep.id AS department_id,dep.name AS department
    FROM doctors d JOIN departments dep ON dep.id=d.department_id WHERE d.is_active=TRUE
-   AND (:q IS NULL OR lower(dep.name) LIKE :pattern OR lower(d.specialization) LIKE :pattern)
+   AND (CAST(:q AS VARCHAR) IS NULL OR lower(dep.name) LIKE :pattern OR lower(d.specialization) LIKE :pattern)
    ORDER BY dep.name,d.full_name LIMIT 30"""),{"q":query,"pattern":f"%{(query or '').lower()}%"}).mappings()
   out=[]
   for row in rows:
@@ -19,17 +19,16 @@ class AppointmentService:
   return out
  def departments(self,db):return [dict(x) for x in db.execute(text("SELECT name,description FROM departments ORDER BY name")).mappings()]
  def available_slots(self,db,session_id,user_id,doctor_ref,visit_date,duration_minutes=30):
-  require_patient(db,user_id)
-  doctor=self.vault.resolve(session_id,doctor_ref,"doctor")
+  require_patient(db,user_id);doctor=self.vault.resolve(session_id,doctor_ref,"doctor")
   if visit_date<date.today():return []
   rows=db.execute(text("""SELECT doctor_id,user_id,slot_time,COALESCE(duration_minutes,30) AS duration_minutes
-   FROM appointments WHERE visit_date=:day AND status IN ('pending','confirmed')
-   AND (doctor_id=:doctor OR user_id=:uid)"""),{"day":visit_date,"doctor":doctor["id"],"uid":user_id}).mappings()
-  occupied=[(x["doctor_id"],x["user_id"],x["slot_time"],int(x["duration_minutes"])) for x in rows]
-  result=[]
+   FROM appointments WHERE visit_date=:day AND status IN ('pending','confirmed') AND (doctor_id=:doctor OR user_id=:uid)"""),
+   {"day":visit_date,"doctor":doctor["id"],"uid":user_id}).mappings()
+  occupied=[(x["doctor_id"],x["user_id"],x["slot_time"],int(x["duration_minutes"])) for x in rows];result=[]
   for hour in range(9,17):
    for minute in (0,30):
     start=time(hour,minute);begin=datetime.combine(visit_date,start);end=begin+timedelta(minutes=duration_minutes)
+    if visit_date==date.today() and begin<=datetime.now():continue
     conflict=False
     for doc_id,uid,slot,mins in occupied:
      other_start=datetime.combine(visit_date,slot);other_end=other_start+timedelta(minutes=mins)
@@ -50,9 +49,17 @@ class AppointmentService:
    raw=dict(row);display={k:(str(v) if k in ("visit_date","slot_time") else v) for k,v in raw.items() if k not in ("id","patient_phone")}
    ref=self.vault.put(session_id,"appt",raw,display);out.append({"appointment_ref":ref,**display})
   return out
+ def patient_summaries(self,db,session_id,user_id):
+  require_patient(db,user_id)
+  rows=db.execute(text("""SELECT id,appointment_id,summary_text,created_at FROM medical_summaries
+   WHERE patient_id=:uid ORDER BY created_at DESC"""),{"uid":user_id}).mappings()
+  out=[]
+  for row in rows:
+   raw=dict(row);display={"summary_text":raw["summary_text"],"created_at":str(raw["created_at"])}
+   ref=self.vault.put(session_id,"summary",raw,display);out.append({"summary_ref":ref,**display})
+  return out
  def book(self,db,session_id,user_id,payload):
-  require_patient(db,user_id);req=AppointmentRequest.model_validate(payload)
-  slot=self.vault.resolve(session_id,req.slot_ref,"slot")
+  require_patient(db,user_id);req=AppointmentRequest.model_validate(payload);slot=self.vault.resolve(session_id,req.slot_ref,"slot")
   if slot["visit_date"]<date.today():raise ValueError("Choose today or a future date.")
   code="NIM-"+token_hex(4).upper()
   row=AppointmentsRepository(db).create(user_id,slot["doctor_id"],slot["department_id"],req.patient_name,req.patient_phone,

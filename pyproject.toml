@@ -11,6 +11,7 @@ dependencies = ["streamlit>=1.41,<2.0", "fastapi>=0.115,<1.0", "uvicorn[standard
 [project.optional-dependencies]
 dev = ["pytest>=8.3,<9.0", "httpx>=0.28,<1.0"]
 voice = ["faster-whisper>=1.1,<2.0", "gTTS>=2.5,<3.0"]
+ner = ["spacy>=3.8,<4.0"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]

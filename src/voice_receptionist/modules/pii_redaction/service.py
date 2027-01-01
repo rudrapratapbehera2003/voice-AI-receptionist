@@ -6,6 +6,20 @@ _PATTERNS={
  "PHONE":re.compile(r"(?<!\w)(?:\+91[ -]?[6-9](?:[ -]?\d){9}|(?<!\d)[6-9]\d{9})(?!\w)"),
  "ID":re.compile(r"(?i)\b(?:patient|medical|national|aadhaar)\s*(?:id|number|no\.?)\s*[:#-]?\s*[A-Z0-9-]{5,}\b"),
  "ADDRESS":re.compile(r"(?i)\b\d{1,5}\s+[\w .'-]{2,50}\s(?:street|st|road|rd|lane|ln|avenue|ave)\b")}
+class LocalSpacyNER:
+ """Optional local spaCy NER adapter; install en_core_web_sm for PERSON/GPE/LOC coverage."""
+ def __init__(self,model="en_core_web_sm"):
+  try:
+   import spacy
+   self.nlp=spacy.load(model)
+  except (ImportError,OSError):self.nlp=None
+ def __call__(self,value):
+  if self.nlp is None:return []
+  doc=self.nlp(value);spans=[]
+  for entity in doc.ents:
+   kind={"PERSON":"PERSON","GPE":"ADDRESS","LOC":"ADDRESS","FAC":"ADDRESS"}.get(entity.label_)
+   if kind:spans.append((entity.start_char,entity.end_char,kind))
+  return spans
 class PIIRedactor:
  def __init__(self,ner:Callable|None=None):self.ner=ner
  def redact(self,value:str)->RedactionResult:
