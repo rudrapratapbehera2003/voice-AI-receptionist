@@ -13,3 +13,4 @@ data/
 chroma/
 *.db
 .DS_Store
+.idea/
